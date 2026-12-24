@@ -1,0 +1,274 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Luxury Master Bedroom with A-Frame</title>
+  <script src="https://aframe.io/releases/1.8.0/aframe.min.js"></script>
+  <script>
+  AFRAME.registerComponent('bedroom', {
+    init() {
+      const scene = this.el.sceneEl;
+      scene.hasLoaded ? this.build() : scene.addEventListener('loaded', () => this.build());
+    },
+    build() {
+      const T = THREE, root = this.el.object3D, scene = this.el.sceneEl;
+
+      /* ---------- procedural textures and PBR materials ---------- */
+      const tex = (draw, rx = 1, ry = 1, size = 512) => {
+        const c = document.createElement('canvas'); c.width = c.height = size;
+        draw(c.getContext('2d'), size);
+        const t = new T.CanvasTexture(c);
+        t.wrapS = t.wrapT = T.RepeatWrapping; t.repeat.set(rx, ry);
+        t.colorSpace = T.SRGBColorSpace; t.anisotropy = 8;
+        return t;
+      };
+      const noise = (base, amp, rx, ry) => tex((g, s) => {
+        g.fillStyle = base; g.fillRect(0, 0, s, s);
+        for (let i = 0; i < 22000; i++) {
+          g.fillStyle = `rgba(${Math.random() < .5 ? '255,255,255' : '60,40,20'},${Math.random() * amp})`;
+          g.fillRect(Math.random() * s, Math.random() * s, 2, 2);
+        }
+      }, rx, ry);
+      const wood = (base, rx, ry) => tex((g, s) => {
+        g.fillStyle = base; g.fillRect(0, 0, s, s);
+        for (let i = 0; i < 260; i++) {
+          const x = Math.random() * s;
+          g.strokeStyle = `rgba(${i % 3 ? '45,25,12' : '200,160,115'},${.08 + Math.random() * .2})`;
+          g.lineWidth = Math.random() * 3; g.beginPath(); g.moveTo(x, 0);
+          g.bezierCurveTo(x + 14, s * .3, x - 14, s * .7, x, s); g.stroke();
+        }
+      }, rx, ry);
+      const marble = tex((g, s) => {
+        g.fillStyle = '#e9e2d6'; g.fillRect(0, 0, s, s);
+        for (let i = 0; i < 16; i++) {
+          let x = Math.random() * s, y = 0;
+          g.strokeStyle = 'rgba(120,100,80,.3)'; g.lineWidth = Math.random() * 2.5; g.beginPath(); g.moveTo(x, y);
+          while (y < s) g.lineTo(x += Math.random() * 60 - 30, y += 30);
+          g.stroke();
+        }
+      });
+      const std = (o) => new T.MeshStandardMaterial(o);
+      const cloth = (color, r = .95) => { const t = noise(color, .16, 2, 2); return std({ map: t, bumpMap: t, bumpScale: .6, roughness: r }); };
+      const M = {
+        paint: std({ map: noise('#ded3c3', .08, 3, 2), roughness: .92 }),
+        floor: std({ map: wood('#a98663', 5, 1), roughness: .42 }),
+        walnut: std({ map: wood('#6b4a33', 1, 1), roughness: .45 }),
+        linen: cloth('#f1ebdf'), taupe: cloth('#a99682'), greige: cloth('#c8bcab'), brown: cloth('#4d382a'),
+        rug: cloth('#cfc0a9', 1), marble: std({ map: marble, roughness: .18 }),
+        brass: std({ color: '#c6a667', metalness: .9, roughness: .3 }),
+        mirror: std({ color: '#dfe5e6', metalness: 1, roughness: .03 }),
+        glass: new T.MeshPhysicalMaterial({ color: '#d8c3a0', roughness: .08, transparent: true, opacity: .55 }),
+        leaf: std({ color: '#53633f', roughness: .65, side: T.DoubleSide }),
+        dark: std({ color: '#2b231e', roughness: .5 }),
+        ceil: std({ color: '#f2ede4', roughness: .95 }),
+        sheer: std({ color: '#f3e7d3', emissive: '#d9b98a', emissiveIntensity: .25, roughness: 1 })
+      };
+      const glow = (i) => std({ color: '#fff0d6', emissive: '#ffc27a', emissiveIntensity: i });
+      const zones = this.zones = { ambient: { level: 1, lights: [], mats: [] }, accent: { level: 1, lights: [], mats: [] }, reading: { level: 1, lights: [], mats: [] } };
+      const led = (zone, i = 2) => { const m = glow(i); zones[zone].mats.push([m, i]); return m; };
+
+      /* ---------- geometry helpers ---------- */
+      const add = (geo, mat, x, y, z) => {
+        const m = new T.Mesh(geo, mat); m.position.set(x, y, z);
+        m.castShadow = m.receiveShadow = !mat.emissive || mat.emissive.getHex() === 0;
+        root.add(m); return m;
+      };
+      const box = (w, h, d, x, y, z, mat) => add(new T.BoxGeometry(w, h, d), mat, x, y, z);
+      const soft = (w, h, d, x, y, z, mat, r = .05) => {
+        const geo = new T.BoxGeometry(w, h, d, 12, 12, 12), p = geo.attributes.position, n = geo.attributes.normal;
+        const half = new T.Vector3(w / 2, h / 2, d / 2), inner = half.clone().subScalar(Math.min(r, w / 2, h / 2, d / 2));
+        const v = new T.Vector3(), c = new T.Vector3(), rad = half.x - inner.x;
+        for (let i = 0; i < p.count; i++) {
+          v.fromBufferAttribute(p, i);
+          ['x', 'y', 'z'].forEach(k => { const u = v[k] / half[k]; v[k] = Math.sign(u) * (1 - (1 - Math.abs(u)) ** 2) * half[k]; });
+          c.copy(v).clamp(inner.clone().negate(), inner); v.sub(c).normalize();
+          n.setXYZ(i, v.x, v.y, v.z); v.multiplyScalar(rad).add(c); p.setXYZ(i, v.x, v.y, v.z);
+        }
+        return add(geo, mat, x, y, z);
+      };
+      const cyl = (rt, rb, h, x, y, z, mat, open) => add(new T.CylinderGeometry(rt, rb, h, 32, 1, open), mat, x, y, z);
+
+      /* ---------- original shell: same sizes and positions, new finishes ---------- */
+      [['floor', M.floor], ['back', M.paint], ['left', M.paint], ['right', M.paint]].forEach(([id, m]) => {
+        const mesh = document.getElementById(id).getObject3D('mesh'); mesh.material = m; mesh.receiveShadow = true;
+      });
+
+      /* ---------- false ceiling with cove LEDs and recessed spots ---------- */
+      box(4.9, .04, 3.95, 0, 3.02, -2, M.ceil);
+      [[4.9, .5, 0, -3.7], [4.9, .5, 0, -.3]].forEach(([w, d, x, z]) => box(w, .1, d, x, 2.88, z, M.ceil));
+      [-2.2, 2.2].forEach(x => box(.5, .1, 2.9, x, 2.88, -2, M.ceil));
+      [-3.43, -.57].forEach(z => box(3.9, .02, .03, 0, 2.94, z, led('ambient')));
+      [-1.93, 1.93].forEach(x => box(.03, .02, 2.83, x, 2.94, -2, led('ambient')));
+      [-1.5, 1.5].forEach(x => [-3.65, -2.6, -1.4].forEach(z => {
+        const sx = z === -3.65 ? x : Math.sign(x) * 2.15;
+        cyl(.06, .06, .012, sx, 2.825, z, M.brass); cyl(.042, .042, .014, sx, 2.822, z, led('ambient', 3));
+      }));
+
+      /* ---------- feature wall, headboard, backlight ---------- */
+      box(3.7, 2.82, .02, 0, 1.41, -3.94, M.walnut);
+      for (let x = 1.15; x < 1.84; x += .085) [-x, x].forEach(s => box(.035, 2.8, .035, s, 1.4, -3.915, M.walnut));
+      for (let i = 0; i < 6; i++) soft(.35, 1.2, .09, -.875 + i * .35, .9, -3.88, M.taupe, .045);
+      [-.6, .2, 1].forEach(x => box(.012, 1.05, .012, x - .2, 2.15, -3.925, M.brass));
+      box(2.16, .02, .02, 0, 1.52, -3.915, led('accent', 3));
+      [-1.075, 1.075].forEach(x => box(.02, 1.2, .02, x, .9, -3.915, led('accent', 2)));
+
+      /* ---------- king bed ---------- */
+      box(1.8, .08, 1.9, 0, .06, -2.82, M.dark);
+      soft(2.06, .24, 2.1, 0, .21, -2.82, M.walnut, .02);
+      soft(1.93, .24, 2.03, 0, .43, -2.82, M.linen, .08);
+      soft(2.02, .17, 1.45, 0, .55, -2.52, M.greige, .08);
+      soft(2.03, .09, .28, 0, .63, -3.18, M.linen, .045);
+      soft(2.05, .06, .5, 0, .65, -2.15, M.brown, .03);
+      [-.47, .47].forEach(x => {
+        soft(.82, .46, .17, x, .8, -3.72, M.linen, .08).rotation.x = -.2;
+        soft(.66, .38, .15, x, .76, -3.54, M.taupe, .075).rotation.x = -.3;
+      });
+      soft(.8, .24, .14, 0, .72, -3.37, M.brown, .07).rotation.x = -.3;
+
+      /* ---------- rug and bench ---------- */
+      box(3.1, .012, 2.3, 0, .008, -2.15, M.brown); box(2.98, .014, 2.18, 0, .012, -2.15, M.rug);
+      soft(1.4, .14, .42, 0, .42, -1.48, M.taupe, .06);
+      [-.62, .62].forEach(x => [-1.63, -1.33].forEach(z => cyl(.018, .012, .34, x, .185, z, M.brass)));
+
+      /* ---------- bedside tables, lamps, sockets, sconces ---------- */
+      [-1, 1].forEach(s => {
+        const x = s * 1.34;
+        soft(.46, .34, .4, x, .36, -3.69, M.walnut, .02);
+        soft(.5, .035, .43, x, .548, -3.69, M.marble, .012);
+        box(.42, .008, .005, x, .37, -3.487, M.dark); box(.14, .018, .018, x, .44, -3.48, M.brass);
+        [-.18, .18].forEach(d => [-3.83, -3.55].forEach(z => cyl(.014, .01, .18, x + d, .1, z, M.brass)));
+        cyl(.075, .085, .025, s * 1.43, .58, -3.68, M.brass); cyl(.012, .012, .24, s * 1.43, .71, -3.68, M.brass);
+        const shade = M.linen.clone(); shade.emissive.set('#ffb768'); shade.emissiveIntensity = .7; shade.side = T.DoubleSide;
+        zones.reading.mats.push([shade, .7]);
+        cyl(.085, .12, .18, s * 1.43, .9, -3.68, shade, true);
+        box(.22, .1, .015, s * 1.22, .7, -3.89, M.brass);
+        [-.065, -.015].forEach(d => cyl(.018, .018, .006, s * 1.22 + d, .7, -3.88, M.dark).rotation.x = Math.PI / 2);
+        [.012, -.018].forEach(d => box(.032, .012, .006, s * 1.22 + .055, .7 + d, -3.88, M.dark));
+        box(.07, .3, .03, s * 1.67, 1.65, -3.885, M.brass);
+        box(.035, .26, .025, s * 1.67, 1.65, -3.86, led('accent', 2.5));
+      });
+
+      /* ---------- wardrobe ---------- */
+      box(.54, 2.5, 1.56, 2.18, 1.25, -3.12, M.walnut);
+      [-3.64, -3.12, -2.6].forEach(z => {
+        box(.025, 2.38, .5, 1.9, 1.27, z, z === -3.12 ? M.mirror : M.walnut);
+        box(.025, .7, .018, 1.87, 1.15, z + .18, M.brass);
+      });
+
+      /* ---------- window dressing and curtains (left wall) ---------- */
+      box(.01, 2.45, 1.2, -2.44, 1.35, -3.1, M.sheer);
+      const drape = (w, z, mat) => {
+        const g = new T.PlaneGeometry(w, 2.66, 80, 1), p = g.attributes.position;
+        for (let i = 0; i < p.count; i++) p.setZ(i, Math.sin(p.getX(i) * 55) * .035);
+        g.computeVertexNormals(); const m = mat.clone(); m.side = T.DoubleSide;
+        add(g, m, -2.37, 1.36, z).rotation.y = Math.PI / 2;
+      };
+      drape(.38, -3.66, M.greige); drape(.38, -2.54, M.greige);
+      cyl(.015, .015, 1.6, -2.37, 2.72, -3.1, M.brass).rotation.x = Math.PI / 2;
+
+      /* ---------- dresser, round mirror, decor ---------- */
+      soft(.42, .56, 1.2, -2.23, .47, -1.5, M.walnut, .02);
+      box(.45, .035, 1.24, -2.22, .77, -1.5, M.marble);
+      [-1.8, -1.2].forEach(z => { box(.005, .5, .008, -2.018, .47, z + .3, M.dark); box(.02, .02, .22, -2.008, .55, z, M.brass); });
+      [-2.04, -.96].forEach(z => cyl(.02, .013, .2, -2.14, .095, z, M.brass));
+      add(new T.CircleGeometry(.43, 64), M.mirror, -2.437, 1.52, -1.5).rotation.y = Math.PI / 2;
+      add(new T.TorusGeometry(.44, .022, 12, 72), M.brass, -2.43, 1.52, -1.5).rotation.y = Math.PI / 2;
+      cyl(.04, .09, .24, -2.2, .91, -1.95, M.glass);
+      box(.24, .03, .3, -2.2, .805, -1.15, M.brown); box(.22, .03, .27, -2.2, .835, -1.15, M.linen);
+      add(new T.SphereGeometry(.055, 32, 16), M.brass, -2.2, .905, -1.15);
+
+      /* ---------- right wall art, mouldings, plant ---------- */
+      box(.025, 1, .72, 2.435, 1.65, -.95, M.brass); box(.03, .95, .67, 2.425, 1.65, -.95, M.linen);
+      add(new T.CircleGeometry(.2, 48), M.taupe, 2.408, 1.76, -.9).rotation.y = -Math.PI / 2;
+      box(.006, .2, .5, 2.406, 1.42, -.98, M.brown);
+      [-2.438, 2.438].forEach(x => {
+        box(.02, .025, 3.9, x, .95, -2, M.ceil); box(.025, .09, 3.9, x, .045, -2, M.ceil);
+      });
+      cyl(.17, .12, .38, 2.15, .19, -1.35, M.marble);
+      for (let i = 0; i < 46; i++) {
+        const a = i * 2.4, r = .05 + (i % 7) * .027, leaf = add(new T.SphereGeometry(.075, 10, 8), M.leaf, 2.15 + Math.cos(a) * r, .55 + i * .012, -1.35 + Math.sin(a) * r);
+        leaf.scale.set(1, .16, .55); leaf.rotation.set(.4, -a, .5);
+      }
+      cyl(.012, .018, .7, 2.15, .68, -1.35, M.walnut);
+      box(.015, .14, .14, 2.442, 1.12, -2.05, M.brass);
+      [-.03, .03].forEach(d => box(.012, .08, .04, 2.43, 1.12, -2.05 + d, M.ceil));
+
+      /* ---------- lighting ---------- */
+      root.add(new T.HemisphereLight('#fff1de', '#6d5744', .75));
+      const point = (zone, i, x, y, z, dist = 3) => {
+        const l = new T.PointLight('#ffbd7a', i, dist, 2); l.position.set(x, y, z); root.add(l);
+        zones[zone].lights.push([l, i]); return l;
+      };
+      [-1.3, 1.3].forEach((x, i) => {
+        const l = new T.SpotLight('#ffd2a1', 7, 6, .75, .8, 1.6);
+        l.position.set(x, 2.78, -1.7); l.target.position.set(x * .4, 0, -2.6);
+        l.castShadow = true; l.shadow.mapSize.set(1024, 1024); l.shadow.bias = -.0005; l.shadow.normalBias = .02;
+        root.add(l, l.target); zones.ambient.lights.push([l, 7]);
+        point('ambient', 1.2, x, 2.93, -2, 3.5);
+        point('reading', .9, x * 1.1, .9, -3.62, 2.5);
+        point('accent', .7, x * .55, 1.62, -3.75, 2);
+      });
+
+      /* soft environment so brass, marble and mirrors have something to reflect */
+      const env = tex((g, s) => {
+        const gr = g.createLinearGradient(0, 0, 0, s);
+        gr.addColorStop(0, '#fff3df'); gr.addColorStop(.5, '#b7a188'); gr.addColorStop(1, '#4a382a');
+        g.fillStyle = gr; g.fillRect(0, 0, s, s);
+        g.fillStyle = '#fff8ea'; [60, 250, 420].forEach(x => g.fillRect(x, 130, 45, 110));
+      });
+      env.mapping = T.EquirectangularReflectionMapping;
+      scene.object3D.environment = env; scene.object3D.environmentIntensity = .35;
+
+      /* ---------- smart controls ---------- */
+      const apply = (name) => {
+        const z = zones[name];
+        z.lights.forEach(([l, i]) => l.intensity = i * z.level);
+        z.mats.forEach(([m, i]) => m.emissiveIntensity = i * z.level);
+        document.querySelectorAll(`[data-zone="${name}"] a-text`).forEach(t =>
+          t.setAttribute('value', `${name.toUpperCase()}  ${Math.round(z.level * 100)}%`));
+      };
+      const cycle = (name) => { const z = zones[name]; z.level = z.level === 1 ? .4 : z.level ? 0 : 1; apply(name); };
+      document.querySelectorAll('[data-zone]').forEach(b => b.addEventListener('click', () => cycle(b.dataset.zone)));
+      window.addEventListener('keydown', e => { const n = ['ambient', 'accent', 'reading'][e.key - 1]; if (n) cycle(n); });
+      let temp = 22;
+      const th = document.getElementById('thermostat');
+      th.addEventListener('click', () => { temp = temp >= 26 ? 18 : temp + 1; th.querySelector('a-text').setAttribute('value', temp + ' C\nAC AUTO'); });
+    }
+  });
+  </script>
+</head>
+<body>
+  <a-scene background="color: #D9E8F0" light="defaultLightsEnabled: false" shadow="type: pcf"
+           renderer="antialias: true; toneMapping: ACESFilmic; exposure: 1.05"
+           cursor="rayOrigin: mouse" raycaster="objects: .ctl">
+    <a-box id="floor" position="0 -0.05 -2" width="5" height="0.1" depth="4" color="#D8C2A8"></a-box>
+    <a-box id="back" position="0 1.5 -4" width="5" height="3" depth="0.1" color="#E7DFD2"></a-box>
+    <a-box id="left" position="-2.5 1.5 -2" width="0.1" height="3" depth="4" color="#C5D0C9"></a-box>
+    <a-box id="right" position="2.5 1.5 -2" width="0.1" height="3" depth="4" color="#C5D0C9"></a-box>
+
+    <a-entity bedroom></a-entity>
+
+    <!-- Bedside lighting panels (click to dim: 100% / 40% / off) -->
+    <a-entity position="-1.22 0.95 -3.885">
+      <a-box width="0.22" height="0.2" depth="0.012" material="color: #C6A667; metalness: 0.8; roughness: 0.3"></a-box>
+      <a-plane class="ctl" data-zone="ambient" position="0 0.058 0.008" width="0.2" height="0.052" color="#2B231E"><a-text value="AMBIENT  100%" align="center" width="0.36" color="#FFE2B8"></a-text></a-plane>
+      <a-plane class="ctl" data-zone="accent" position="0 0 0.008" width="0.2" height="0.052" color="#2B231E"><a-text value="ACCENT  100%" align="center" width="0.36" color="#FFE2B8"></a-text></a-plane>
+      <a-plane class="ctl" data-zone="reading" position="0 -0.058 0.008" width="0.2" height="0.052" color="#2B231E"><a-text value="READING  100%" align="center" width="0.36" color="#FFE2B8"></a-text></a-plane>
+    </a-entity>
+    <a-entity position="1.22 0.95 -3.885">
+      <a-box width="0.22" height="0.2" depth="0.012" material="color: #C6A667; metalness: 0.8; roughness: 0.3"></a-box>
+      <a-plane class="ctl" data-zone="ambient" position="0 0.058 0.008" width="0.2" height="0.052" color="#2B231E"><a-text value="AMBIENT  100%" align="center" width="0.36" color="#FFE2B8"></a-text></a-plane>
+      <a-plane class="ctl" data-zone="accent" position="0 0 0.008" width="0.2" height="0.052" color="#2B231E"><a-text value="ACCENT  100%" align="center" width="0.36" color="#FFE2B8"></a-text></a-plane>
+      <a-plane class="ctl" data-zone="reading" position="0 -0.058 0.008" width="0.2" height="0.052" color="#2B231E"><a-text value="READING  100%" align="center" width="0.36" color="#FFE2B8"></a-text></a-plane>
+    </a-entity>
+
+    <!-- Thermostat / AC panel (click to change temperature) -->
+    <a-plane id="thermostat" class="ctl" position="2.435 1.45 -2.05" rotation="0 -90 0" width="0.2" height="0.14" color="#2B231E">
+      <a-text value="22 C\nAC AUTO" align="center" width="0.7" color="#FFE2B8"></a-text>
+    </a-plane>
+
+    <a-camera position="0 1.6 0" look-controls wasd-controls="acceleration: 18"></a-camera>
+  </a-scene>
+</body>
+</html>
